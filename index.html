@@ -1,0 +1,327 @@
+```html
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Rootwise Clinical OS</title>
+    <!-- Frameworks & Fonts -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <style>
+        @import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap");
+        
+        :root { --app-teal: #0d9488; }
+        body { 
+            font-family: "Plus Jakarta Sans", sans-serif; 
+            background-color: #f8fafc;
+            margin: 0;
+            padding: 0;
+            height: 100dvh;
+            overflow: hidden;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+
+        .glass-nav {
+            background: rgba(255, 255, 255, 0.85);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+        }
+
+        .active-tab { color: var(--app-teal); transform: translateY(-3px); }
+        .active-tab svg { filter: drop-shadow(0 4px 6px rgba(13, 148, 136, 0.3)); }
+
+        /* Tablet vs Mobile Adjustments */
+        @media (min-width: 768px) {
+            .clinical-grid { grid-template-columns: repeat(2, 1fr); }
+            .dashboard-card { padding: 3rem; }
+        }
+
+        .animate-in { animation: slideUp 0.4s ease-out forwards; }
+        @keyframes slideUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+    </style>
+</head>
+<body class="text-slate-900">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef } = React;
+
+        // --- KONFIGURATION ---
+        const apiKey = ""; // Wird automatisch vom System injiziert
+        const modelId = "gemini-2.5-flash-preview-09-2025";
+        const storageKey = "rootwise_universal_v1";
+
+        // --- ICONS (SVG Komponenten) ---
+        const Icons = {
+            Status: () => <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l5-5c.94-.94.94-2.48 0-3.42L12 2Z"/><circle cx="7" cy="7" r=".5" fill="currentColor"/></svg>,
+            Chat: () => <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>,
+            Search: () => <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>,
+            Routine: () => <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><rect x="8" y="2" width="8" height="4" rx="1" ry="1"/></svg>,
+            Send: () => <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>,
+            Power: () => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M18.36 6.64a9 9 0 1 1-12.73 0"/><line x1="12" y1="2" x2="12" y2="12"/></svg>
+        };
+
+        function App() {
+            const [view, setView] = useState("home");
+            const [isOnboarding, setIsOnboarding] = useState(() => localStorage.getItem(storageKey + "_ready") !== "true");
+            const [step, setStep] = useState(0);
+            
+            // Core Daten
+            const [profile, setProfile] = useState(() => JSON.parse(localStorage.getItem(storageKey + "_profile") || "{}"));
+            const [labs, setLabs] = useState(() => JSON.parse(localStorage.getItem(storageKey + "_labs") || '{"fer": "", "vit": "", "tsh": ""}'));
+            const [chat, setChat] = useState(() => JSON.parse(localStorage.getItem(storageKey + "_chat") || "[]"));
+            const [tasks, setTasks] = useState(() => JSON.parse(localStorage.getItem(storageKey + "_tasks") || "[]"));
+            
+            // Dashboard Werte
+            const [diag, setDiag] = useState(() => localStorage.getItem(storageKey + "_diag") || "Berechne initiale Parameter...");
+            const [focus, setFocus] = useState(() => localStorage.getItem(storageKey + "_focus") || "Therapieziele werden definiert.");
+            
+            const [isLoading, setIsLoading] = useState(false);
+            const [searchRes, setSearchRes] = useState([]);
+            const scrollRef = useRef(null);
+
+            // Persistenz & Speicherung
+            useEffect(() => {
+                localStorage.setItem(storageKey + "_profile", JSON.stringify(profile));
+                localStorage.setItem(storageKey + "_labs", JSON.stringify(labs));
+                localStorage.setItem(storageKey + "_chat", JSON.stringify(chat));
+                localStorage.setItem(storageKey + "_tasks", JSON.stringify(tasks));
+                localStorage.setItem(storageKey + "_diag", diag);
+                localStorage.setItem(storageKey + "_focus", focus);
+                localStorage.setItem(storageKey + "_ready", !isOnboarding);
+            }, [profile, labs, chat, tasks, diag, focus, isOnboarding]);
+
+            useEffect(() => { scrollRef.current?.scrollIntoView({ behavior: "smooth" }); }, [chat, isLoading]);
+
+            const callAI = async (prompt) => {
+                const sys = "Du bist Rootwise Clinical OS. Antworte STRENG als JSON: {\"text\": \"Antwort\", \"diag\": \"Dash-Status\", \"focus\": \"Ziel\", \"add\": [{\"n\": \"Produkt\", \"r\": \"Grund\"}], \"tasks\": [\"Routine\"]}. Profil: " + JSON.stringify(profile) + ". Labor: Ferritin " + labs.fer + "ng/ml, VitD " + labs.vit + "ng/ml, TSH " + labs.tsh + "mU/l.";
+                
+                let retryCount = 0;
+                const backoff = [1000, 2000, 4000];
+
+                const executeRequest = async () => {
+                    try {
+                        const r = await fetch("https://generativelanguage.googleapis.com/v1beta/models/" + modelId + ":generateContent?key=" + apiKey, {
+                            method: "POST", headers: {"Content-Type": "application/json"},
+                            body: JSON.stringify({ contents: [{ parts: [{ text: sys + "\nAnfrage: " + prompt }] }] })
+                        });
+                        const d = await r.json();
+                        const raw = d.candidates[0].content.parts[0].text;
+                        const cleanJson = raw.match(/\{[\s\S]*\}/)[0];
+                        return JSON.parse(cleanJson);
+                    } catch (e) {
+                        if (retryCount < backoff.length) {
+                            await new Promise(res => setTimeout(res, backoff[retryCount++]));
+                            return executeRequest();
+                        }
+                        throw e;
+                    }
+                };
+                return executeRequest().catch(() => ({ error: true, text: "KI-Service aktuell nicht erreichbar." }));
+            };
+
+            const handleOnboarding = (val) => {
+                const questions = [
+                    { id: "pattern", t: "Haarverlust-Muster", d: "Wo bemerkst du den Verlust am stärksten?", o: ["Diffus (Überall)", "Scheitel / Oben", "Geheimratsecken"] },
+                    { id: "scalp", t: "Kopfhaut-Status", d: "Wie beurteilst du den Zustand deiner Basis?", o: ["Fettig / Juckend", "Sehr trocken", "Normal / Gesund"] },
+                    { id: "pref", t: "Behandlungs-Stil", d: "Welchen Ansatz bevorzugst du?", o: ["Natur / Vegan", "Pharma / Wirkstoffe", "Effektiver Mix"] }
+                ];
+                const nextP = { ...profile, [questions[step].id]: val };
+                setProfile(nextP);
+                if (step < questions.length - 1) setStep(step + 1);
+                else {
+                    setIsOnboarding(false);
+                    setIsLoading(true);
+                    callAI("Erstelle erste klinische Einschätzung basierend auf dem Onboarding.").then(res => {
+                        setIsLoading(false);
+                        if(!res.error) { setDiag(res.diag); setFocus(res.focus); setChat([{role:"bot", text:res.text}]); }
+                    });
+                }
+            };
+
+            const onChatSend = async (e) => {
+                e.preventDefault();
+                const v = e.target.msg.value.trim(); if(!v) return;
+                setChat(p => [...p, {role:"user", text:v}]);
+                e.target.msg.value = ""; setIsLoading(true);
+                const res = await callAI(v);
+                setIsLoading(false);
+                if(!res.error) {
+                    setChat(p => [...p, {role:"bot", text:res.text}]);
+                    if(res.diag) setDiag(res.diag);
+                    if(res.focus) setFocus(res.focus);
+                    if(res.tasks) setTasks(p => [...p, ...res.tasks.map(t => ({id: Date.now()+Math.random(), text:t, done:false}))]);
+                }
+            };
+
+            if (isOnboarding) {
+                const questions = [
+                    { id: "pattern", t: "Haarverlust-Muster", d: "Wo bemerkst du den Verlust am stärksten?", o: ["Diffus (Überall)", "Scheitel / Oben", "Geheimratsecken"] },
+                    { id: "scalp", t: "Kopfhaut-Status", d: "Wie beurteilst du den Zustand deiner Basis?", o: ["Fettig / Juckend", "Sehr trocken", "Normal / Gesund"] },
+                    { id: "pref", t: "Behandlungs-Stil", d: "Welchen Ansatz bevorzugst du?", o: ["Natur / Vegan", "Pharma / Wirkstoffe", "Effektiver Mix"] }
+                ];
+                const q = questions[step];
+                return (
+                    <div className="h-screen bg-slate-950 flex items-center justify-center p-6 sm:p-12 overflow-y-auto">
+                        <div className="w-full max-w-xl bg-white rounded-[2.5rem] p-8 sm:p-14 shadow-2xl animate-in">
+                            <h2 className="text-3xl sm:text-5xl font-black text-slate-900 mb-4 tracking-tighter leading-tight">{q.t}</h2>
+                            <p className="text-slate-500 text-lg sm:text-2xl mb-10 sm:mb-16 leading-relaxed">{q.d}</p>
+                            <div className="space-y-3 sm:space-y-5">
+                                {q.o.map(opt => (
+                                    <button key={opt} onClick={() => handleOnboarding(opt)} className="w-full p-6 sm:p-10 bg-slate-50 rounded-[2rem] font-bold text-xl sm:text-3xl text-left flex justify-between items-center transition-all hover:bg-teal-600 hover:text-white active:scale-95">
+                                        {opt} <span>→</span>
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    </div>
+                );
+            }
+
+            return (
+                <div className="h-screen flex flex-col max-w-4xl mx-auto bg-slate-50 relative overflow-hidden border-x border-slate-200">
+                    {/* Header */}
+                    <header className="bg-white border-b px-6 sm:px-12 py-6 sm:py-10 flex justify-between items-center z-50 shrink-0">
+                        <div className="flex items-center gap-4 sm:gap-6">
+                            <div className="w-12 h-12 sm:w-16 sm:h-16 bg-teal-600 rounded-[1.25rem] flex items-center justify-center text-white shadow-xl"><Icons.Status /></div>
+                            <div>
+                                <h1 className="text-xl sm:text-2xl font-black text-slate-900 leading-none uppercase tracking-tighter">Rootwise Pro</h1>
+                                <p className="text-[10px] font-bold text-slate-400 mt-2 uppercase tracking-widest">Digital Clinical OS</p>
+                            </div>
+                        </div>
+                        <button onClick={() => {if(confirm("Daten zurücksetzen?")){localStorage.clear(); window.location.reload();}}} className="p-3 text-slate-200 hover:text-red-500 transition-colors"><Icons.Power /></button>
+                    </header>
+
+                    {/* Scroll Area */}
+                    <main className="flex-1 overflow-y-auto p-6 sm:p-12 pb-44 no-scrollbar">
+                        {view === "home" && (
+                            <div className="space-y-8 sm:space-y-12 animate-in">
+                                <div className="bg-slate-950 rounded-[3rem] p-10 sm:p-14 text-white shadow-2xl relative overflow-hidden">
+                                    <div className="absolute top-0 right-0 w-64 h-64 bg-teal-500 rounded-full blur-[100px] opacity-20 -mr-32 -mt-32"></div>
+                                    <h3 className="text-[10px] font-black text-teal-400 uppercase tracking-widest mb-6">Aktueller Befund</h3>
+                                    <p className="text-2xl sm:text-4xl font-black leading-tight mb-10 tracking-tighter">{diag}</p>
+                                    <div className="flex flex-wrap gap-3">
+                                        <div className="px-4 py-2 bg-white/10 rounded-xl text-[10px] font-black uppercase tracking-widest">{profile.pattern}</div>
+                                        <div className="px-4 py-2 bg-white/10 rounded-xl text-[10px] font-black uppercase tracking-widest">{profile.pref}</div>
+                                    </div>
+                                </div>
+                                
+                                <div className="grid clinical-grid gap-6 sm:gap-8">
+                                    <div className="bg-white p-8 sm:p-10 rounded-[2.5rem] border border-slate-100 shadow-sm flex flex-col justify-between h-48 sm:h-64">
+                                        <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Ferritin</span>
+                                        <input type="number" value={labs.fer} onChange={e => setLabs({...labs, fer: e.target.value})} className="text-5xl sm:text-7xl font-black bg-transparent w-full outline-none" placeholder="--" />
+                                        <span className="text-xs font-bold text-teal-600 uppercase">ng/ml (Optimum: 70+)</span>
+                                    </div>
+                                    <div className="bg-white p-8 sm:p-10 rounded-[2.5rem] border border-slate-100 shadow-sm flex flex-col justify-between h-48 sm:h-64">
+                                        <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Vitamin D3</span>
+                                        <input type="number" value={labs.vit} onChange={e => setLabs({...labs, vit: e.target.value})} className="text-5xl sm:text-7xl font-black bg-transparent w-full outline-none" placeholder="--" />
+                                        <span className="text-xs font-bold text-teal-600 uppercase">ng/ml (Optimum: 40+)</span>
+                                    </div>
+                                </div>
+
+                                <div className="bg-white p-10 sm:p-14 rounded-[3rem] border border-slate-100 shadow-sm">
+                                    <h3 className="font-black text-xl sm:text-2xl mb-6 flex items-center gap-4 text-slate-900 tracking-tight">Therapie Fokus</h3>
+                                    <p className="text-xl sm:text-2xl text-slate-500 italic leading-relaxed">{focus}</p>
+                                </div>
+                            </div>
+                        )}
+
+                        {view === "chat" && (
+                            <div className="space-y-6 sm:space-y-8 animate-in">
+                                {chat.length === 0 && <p className="text-center py-40 text-slate-300 italic text-xl sm:text-2xl px-12 sm:px-24">Schildere mir dein Anliegen oder stell Fragen zu Wirkstoffen.</p>}
+                                {chat.map((m, i) => (
+                                    <div key={i} className={"flex " + (m.role === 'user' ? 'justify-end' : 'justify-start')}>
+                                        <div className={"p-6 sm:p-10 rounded-[2.5rem] max-w-[90%] text-xl sm:text-3xl leading-relaxed " + (m.role === 'user' ? 'bg-teal-600 text-white rounded-br-none shadow-xl' : 'bg-white border text-slate-800 rounded-bl-none shadow-sm')}>{m.text}</div>
+                                    </div>
+                                ))}
+                                {isLoading && <div className="p-8 italic text-slate-400 text-xl sm:text-2xl animate-pulse">Analysiere klinische Daten...</div>}
+                                <div ref={scrollRef}></div>
+                            </div>
+                        )}
+
+                        {view === "search" && (
+                            <div className="space-y-8 sm:space-y-10 animate-in">
+                                <div className="bg-slate-900 rounded-[3rem] p-10 sm:p-16 text-white shadow-2xl text-center">
+                                    <h2 className="text-4xl sm:text-6xl font-black mb-4 tracking-tighter uppercase">Discover</h2>
+                                    <p className="opacity-50 text-xl sm:text-2xl mb-12 sm:mb-16">Produktsuche basierend auf deiner Präferenz: <span className="text-teal-400 font-black">{profile.pref}</span></p>
+                                    <form onSubmit={(e) => { e.preventDefault(); const v = e.target.search.value; if(!v) return; setIsLoading(true); callAI("Suche Wirkstoffe/Produkte für: " + v).then(res => { setIsLoading(false); if(res.add) { setSearchRes(res.add); setView("search_results"); } }); }} className="flex gap-4">
+                                        <input name="search" autoComplete="off" className="flex-1 p-6 sm:p-10 rounded-[2rem] bg-white/10 text-xl sm:text-2xl outline-none focus:bg-white/20 transition-all" placeholder="z.B. Serum, Koffein..." />
+                                        <button type="submit" className="bg-teal-600 px-8 sm:px-12 rounded-[2rem] font-black uppercase text-xs tracking-widest shadow-xl">Suchen</button>
+                                    </form>
+                                </div>
+                            </div>
+                        )}
+
+                        {view === "search_results" && (
+                            <div className="space-y-6 sm:space-y-8 animate-in">
+                                <button onClick={() => setView("search")} className="text-teal-600 font-black text-xs uppercase mb-8 flex items-center gap-3">← Zurück zur Suche</button>
+                                {searchRes.map((p, i) => (
+                                    <div key={i} className="bg-white p-10 sm:p-14 rounded-[3.5rem] border border-slate-100 shadow-sm transition-all active:scale-[0.98]">
+                                        <h4 className="text-3xl sm:text-4xl font-black text-slate-900 mb-4">{p.n}</h4>
+                                        <p className="text-xl sm:text-2xl text-slate-500 mb-10 sm:mb-12 leading-relaxed">{p.r}</p>
+                                        <button onClick={() => {setTasks(prev => [...prev, {id:Date.now(), text: p.n + " anwenden", done:false}]); setView("plan");}} className="w-full py-8 sm:py-10 bg-slate-950 text-white rounded-[2rem] font-black uppercase text-xs tracking-widest shadow-2xl">In Routine übernehmen</button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+
+                        {view === "plan" && (
+                            <div className="space-y-12 animate-in">
+                                <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-10">Tages-Akte & Routine</h3>
+                                <div className="space-y-4 sm:space-y-6">
+                                    {tasks.length === 0 ? <p className="text-center py-40 text-slate-300 font-black uppercase text-xs tracking-widest border-4 border-dashed rounded-[4rem]">Keine Aufgaben aktiv</p> : 
+                                        tasks.map(t => (
+                                            <div key={t.id} onClick={() => setTasks(p => p.map(x => x.id===t.id ? {...x, done:!x.done} : x))} className={"p-10 bg-white border rounded-[2.5rem] shadow-sm flex items-center gap-8 cursor-pointer transition-all " + (t.done?'opacity-30 scale-95 grayscale':'hover:border-teal-500')}>
+                                                <div className={"w-12 h-12 rounded-full border-4 flex items-center justify-center transition-all " + (t.done?'bg-teal-600 border-teal-600 text-white':'border-slate-200')}>{t.done && '✓'}</div>
+                                                <span className="text-2xl sm:text-3xl font-bold text-slate-800">{t.text}</span>
+                                            </div>
+                                        ))
+                                    }
+                                </div>
+                                <div className="pt-16 border-t">
+                                    <h3 className="text-[10px] font-black text-slate-400 uppercase tracking-widest mb-10">Schilddrüsenwert (Labor)</h3>
+                                    <div className="bg-white p-10 sm:p-12 rounded-[3.5rem] border border-slate-100 shadow-sm flex flex-col justify-between h-56 sm:h-64 mb-10">
+                                        <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest block mb-4">TSH Wert</span>
+                                        <input type="number" value={labs.tsh} onChange={e => setLabs({...labs, tsh: e.target.value})} className="text-6xl sm:text-7xl font-black bg-transparent w-full outline-none" placeholder="--" />
+                                        <span className="text-xs font-bold text-teal-600 uppercase tracking-widest">mU/l</span>
+                                    </div>
+                                    <button onClick={() => alert("Akte gesichert.")} className="w-full py-8 sm:py-10 bg-slate-900 text-white rounded-[2rem] font-black uppercase text-xs tracking-widest shadow-2xl active:scale-95 transition-all">Daten Speichern</button>
+                                </div>
+                            </div>
+                        )}
+                    </main>
+
+                    {/* Bottom Nav */}
+                    <nav className="absolute bottom-0 w-full h-36 sm:h-44 glass-nav border-t flex justify-around items-center px-10 pb-12 z-50 shadow-[0_-15px_60px_rgba(0,0,0,0.05)]">
+                        <button onClick={() => setView("home")} className={"flex flex-col items-center gap-3 transition-all " + (view==='home'?'active-tab':'text-slate-300')}><Icons.Status /><span className="text-[10px] font-black uppercase tracking-widest">Status</span></button>
+                        <button onClick={() => setView("chat")} className={"flex flex-col items-center gap-3 transition-all " + (view==='chat'?'active-tab':'text-slate-300')}><Icons.Chat /><span className="text-[10px] font-black uppercase tracking-widest">Consult</span></button>
+                        <button onClick={() => setView("search")} className={"flex flex-col items-center gap-3 transition-all " + (view.includes('search')?'active-tab':'text-slate-300')}><Icons.Search /><span className="text-[10px] font-black uppercase tracking-widest">Search</span></button>
+                        <button onClick={() => setView("plan")} className={"flex flex-col items-center gap-3 transition-all " + (view==='plan'?'active-tab':'text-slate-300')}><Icons.Routine /><span className="text-[10px] font-black uppercase tracking-widest">Akte</span></button>
+                    </nav>
+
+                    {/* Chat Overlay */}
+                    {view === "chat" && (
+                        <div className="absolute bottom-36 sm:bottom-44 w-full p-8 sm:p-10 bg-white border-t z-50 shadow-2xl animate-in">
+                            <form onSubmit={onChatSend} className="flex gap-6 max-w-2xl mx-auto">
+                                <input name="msg" autoComplete="off" className="flex-1 p-6 sm:p-10 rounded-[2rem] sm:rounded-[3rem] bg-slate-50 border-none outline-none text-2xl sm:text-3xl shadow-inner focus:ring-4 focus:ring-teal-100" placeholder="Erzähl mir mehr..." />
+                                <button type="submit" className="bg-teal-600 text-white w-24 h-24 sm:w-32 sm:h-32 rounded-[2rem] sm:rounded-[3rem] flex items-center justify-center shadow-2xl active:scale-95 transition-all"><Icons.Send /></button>
+                            </form>
+                        </div>
+                    )}
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
+
+```
